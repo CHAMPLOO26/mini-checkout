@@ -85,15 +85,16 @@ test('two independent connections compete for one item and only one commits', { 
   db.exec('UPDATE products SET stock = 1 WHERE id = 1');
   const workers = ['a', 'b'].map(guest => new Worker(new URL('./purchase-worker.js', import.meta.url),
     { workerData: { path, guest, body: checkout() } }));
-  t.after(async () => {
+  try {
+    await Promise.all(workers.map(worker => once(worker, 'message')));
+    const results = workers.map(worker => once(worker, 'message'));
+    for (const worker of workers) worker.postMessage('buy');
+    assert.deepEqual((await Promise.all(results)).flat().sort(), [201, 409]);
+    assert.equal(catalog(db)[0].stock, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n, 1);
+    assert.equal(db.prepare('SELECT sum(quantity) AS n FROM order_items').get().n, 1);
+  } finally {
     await Promise.all(workers.map(worker => worker.terminate()));
     db.close();
-  });
-  await Promise.all(workers.map(worker => once(worker, 'message')));
-  const results = workers.map(worker => once(worker, 'message'));
-  for (const worker of workers) worker.postMessage('buy');
-  assert.deepEqual((await Promise.all(results)).flat().sort(), [201, 409]);
-  assert.equal(catalog(db)[0].stock, 0);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n, 1);
-  assert.equal(db.prepare('SELECT sum(quantity) AS n FROM order_items').get().n, 1);
+  }
 });
